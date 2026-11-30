@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     CheckConstraint,
-    DateTime,
     ForeignKey,
     Index,
     Integer,
@@ -19,10 +18,10 @@ from sqlalchemy import (
 from sqlalchemy import (
     Enum as SAEnum,
 )
-from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+from app.db.types import PortableUUID, UTCDateTime
 from app.models.enums import TableAssignmentStatus, TableStatus
 
 if TYPE_CHECKING:
@@ -39,7 +38,7 @@ class RestaurantTable(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
     store_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        PortableUUID,
         ForeignKey("stores.id", ondelete="CASCADE"),
         nullable=False,
     )
@@ -73,36 +72,38 @@ class TableAssignment(UUIDPrimaryKeyMixin, Base):
             "table_id",
             unique=True,
             postgresql_where=text("status = 'ACTIVE'"),
+            sqlite_where=text("status = 'ACTIVE'"),
         ),
         Index(
             "uq_table_assignments_active_ticket",
             "queue_ticket_id",
             unique=True,
             postgresql_where=text("status = 'ACTIVE'"),
+            sqlite_where=text("status = 'ACTIVE'"),
         ),
     )
 
     table_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        PortableUUID,
         ForeignKey("restaurant_tables.id", ondelete="CASCADE"),
         nullable=False,
     )
     queue_ticket_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        PortableUUID,
         ForeignKey("queue_tickets.id", ondelete="CASCADE"),
         nullable=False,
     )
     assigned_by: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
+        PortableUUID,
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )
     assigned_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        UTCDateTime,
         nullable=False,
         server_default=func.now(),
     )
-    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    released_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     status: Mapped[TableAssignmentStatus] = mapped_column(
         SAEnum(TableAssignmentStatus, native_enum=False, length=16),
         nullable=False,

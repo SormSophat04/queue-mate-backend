@@ -17,7 +17,23 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
-from app.db.session import prepare_asyncpg_url_and_connect_args
+from app.db.session import (
+    is_sqlite_url,
+    prepare_asyncpg_url_and_connect_args,
+    prepare_sqlite_url,
+)
+
+
+def test_sqlite_url_normalization_and_empty_default(tmp_path):
+    db_file = tmp_path / "local.db"
+    raw = f"sqlite:///{db_file.as_posix()}"
+    assert is_sqlite_url(raw) is True
+    url = prepare_sqlite_url(raw)
+    assert url.drivername == "sqlite+aiosqlite"
+    assert url.database == str(db_file)
+
+    cfg = Settings(DATABASE_URL="")
+    assert is_sqlite_url(cfg.DATABASE_URL) is True
 
 
 def test_neon_pooled_url_normalization():

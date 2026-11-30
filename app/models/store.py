@@ -9,7 +9,6 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Date,
-    DateTime,
     ForeignKey,
     Index,
     Integer,
@@ -23,11 +22,11 @@ from sqlalchemy import (
 from sqlalchemy import (
     Enum as SAEnum,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.permissions import StoreRole
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+from app.db.types import PortableJSON, PortableUUID, UTCDateTime
 from app.models.enums import MembershipStatus, QRCodeStatus, QueueResetPolicy, StoreStatus
 from app.utils.time import default_opening_hours
 
@@ -47,7 +46,7 @@ class Store(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
     business_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        PortableUUID,
         ForeignKey("businesses.id", ondelete="CASCADE"),
         nullable=False,
     )
@@ -63,7 +62,7 @@ class Store(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         String(64), nullable=False, default="UTC", server_default="UTC"
     )
     opening_hours: Mapped[list[dict[str, Any]]] = mapped_column(
-        JSONB,
+        PortableJSON,
         nullable=False,
         default=default_opening_hours,
     )
@@ -107,12 +106,12 @@ class StoreMember(UUIDPrimaryKeyMixin, Base):
     )
 
     store_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        PortableUUID,
         ForeignKey("stores.id", ondelete="CASCADE"),
         nullable=False,
     )
     user_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        PortableUUID,
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
     )
@@ -127,7 +126,7 @@ class StoreMember(UUIDPrimaryKeyMixin, Base):
         server_default=MembershipStatus.ACTIVE.value,
     )
     assigned_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        UTCDateTime,
         nullable=False,
         server_default=func.now(),
     )
@@ -146,7 +145,7 @@ class StoreSettings(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
     store_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        PortableUUID,
         ForeignKey("stores.id", ondelete="CASCADE"),
         nullable=False,
         unique=True,
@@ -224,11 +223,12 @@ class StoreQRCode(UUIDPrimaryKeyMixin, Base):
             "store_id",
             unique=True,
             postgresql_where=text("status IN ('ACTIVE', 'PAUSED')"),
+            sqlite_where=text("status IN ('ACTIVE', 'PAUSED')"),
         ),
     )
 
     store_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        PortableUUID,
         ForeignKey("stores.id", ondelete="CASCADE"),
         nullable=False,
     )
@@ -244,13 +244,13 @@ class StoreQRCode(UUIDPrimaryKeyMixin, Base):
     total_scans: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     scans_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     generated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        UTCDateTime,
         nullable=False,
         server_default=func.now(),
     )
-    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        UTCDateTime,
         nullable=False,
         server_default=func.now(),
     )

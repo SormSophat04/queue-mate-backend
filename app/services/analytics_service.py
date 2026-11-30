@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, date, datetime, time
+from typing import Any
 
-from sqlalchemy import case, func, select
+from sqlalchemy import Integer, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BadRequestError
@@ -41,12 +42,24 @@ def _date_bounds(
     return start_dt, end_dt
 
 
-def _wait_minutes_expr():
+def _is_sqlite(db: AsyncSession) -> bool:
+    return db.get_bind().dialect.name == "sqlite"
+
+
+def _bucket_label(bucket_value: Any, fmt: str) -> str:
+    if isinstance(bucket_value, str):
+        return bucket_value
+    return str(bucket_value.strftime(fmt))
+
+
+def _wait_minutes_expr(is_sqlite: bool):
+    duration = (
+        (func.julianday(QueueTicket.seated_at) - func.julianday(QueueTicket.joined_at)) * 1440.0
+        if is_sqlite
+        else func.extract("epoch", QueueTicket.seated_at - QueueTicket.joined_at) / 60.0
+    )
     return case(
-        (
-            QueueTicket.seated_at.is_not(None),
-            func.extract("epoch", QueueTicket.seated_at - QueueTicket.joined_at) / 60.0,
-        ),
+        (QueueTicket.seated_at.is_not(None), duration),
         else_=None,
     )
 
@@ -59,13 +72,19 @@ async def _aggregate_time_series(
     start_dt: datetime | None = None,
     end_dt: datetime | None = None,
 ) -> list[TimeSeriesPoint]:
-    bucket = func.date_trunc(trunc_unit, QueueTicket.joined_at).label("bucket")
+    is_sqlite = _is_sqlite(db)
+    fmt = "%Y-%m-%d" if trunc_unit == "day" else "%Y-%m"
+    bucket = (
+        func.strftime(fmt, QueueTicket.joined_at).label("bucket")
+        if is_sqlite
+        else func.date_trunc(trunc_unit, QueueTicket.joined_at).label("bucket")
+    )
     stmt = select(
         bucket,
         func.count(QueueTicket.id).label("tickets"),
         func.count(case((QueueTicket.status == QueueStatus.SEATED, 1))).label("seated"),
         func.count(case((QueueTicket.status == QueueStatus.CANCELLED, 1))).label("cancelled"),
-        func.coalesce(func.avg(_wait_minutes_expr()), 0.0).label("avg_wait"),
+        func.coalesce(func.avg(_wait_minutes_expr(is_sqlite)), 0.0).label("avg_wait"),
     )
     if store_ids is not None:
         if not store_ids:
@@ -78,10 +97,9 @@ async def _aggregate_time_series(
 
     stmt = stmt.group_by(bucket).order_by(bucket.asc())
     rows = (await db.execute(stmt)).all()
-    fmt = "%Y-%m-%d" if trunc_unit == "day" else "%Y-%m"
     return [
         TimeSeriesPoint(
-            label=row.bucket.strftime(fmt),
+            label=_bucket_label(row.bucket, fmt),
             tickets=int(row.tickets),
             seated=int(row.seated),
             cancelled=int(row.cancelled),
@@ -97,6 +115,7 @@ async def get_platform_analytics(
     start_date: date | None = None,
     end_date: date | None = None,
 ) -> PlatformAnalyticsResponse:
+    is_sqlite = _is_sqlite(db)
     start_dt, end_dt = _date_bounds(start_date, end_date)
 
     total_businesses = await db.scalar(select(func.count(Business.id))) or 0
@@ -111,7 +130,7 @@ async def get_platform_analytics(
     ticket_stmt = select(
         func.count(QueueTicket.id).label("total"),
         func.count(case((QueueTicket.status == QueueStatus.SEATED, 1))).label("served"),
-        func.coalesce(func.avg(_wait_minutes_expr()), 0.0).label("avg_wait"),
+        func.coalesce(func.avg(_wait_minutes_expr(is_sqlite)), 0.0).label("avg_wait"),
     )
     if start_dt is not None:
         ticket_stmt = ticket_stmt.where(QueueTicket.joined_at >= start_dt)
@@ -146,7 +165,11 @@ async def get_platform_analytics(
     ).all()
     subs_by_tier = {tier.value: int(cnt) for tier, cnt in tier_rows}
 
-    growth_bucket = func.date_trunc("month", Business.created_at).label("month_bucket")
+    growth_bucket = (
+        func.strftime("%Y-%m", Business.created_at).label("month_bucket")
+        if is_sqlite
+        else func.date_trunc("month", Business.created_at).label("month_bucket")
+    )
     growth_stmt = select(growth_bucket, func.count(Business.id).label("cnt"))
     if start_dt is not None:
         growth_stmt = growth_stmt.where(Business.created_at >= start_dt)
@@ -156,7 +179,9 @@ async def get_platform_analytics(
         await db.execute(growth_stmt.group_by(growth_bucket).order_by(growth_bucket.asc()))
     ).all()
     growth = [
-        BusinessGrowthPoint(month=row.month_bucket.strftime("%Y-%m"), new_businesses=int(row.cnt))
+        BusinessGrowthPoint(
+            month=_bucket_label(row.month_bucket, "%Y-%m"), new_businesses=int(row.cnt)
+        )
         for row in growth_rows
     ]
 
@@ -225,11 +250,12 @@ async def get_business_analytics(
             daily_trend=[],
         )
 
+    is_sqlite = _is_sqlite(db)
     agg_stmt = select(
         func.count(QueueTicket.id).label("total"),
         func.count(case((QueueTicket.status == QueueStatus.SEATED, 1))).label("served"),
         func.count(case((QueueTicket.status == QueueStatus.CANCELLED, 1))).label("cancelled"),
-        func.coalesce(func.avg(_wait_minutes_expr()), 0.0).label("avg_wait"),
+        func.coalesce(func.avg(_wait_minutes_expr(is_sqlite)), 0.0).label("avg_wait"),
         func.coalesce(func.avg(QueueTicket.party_size), 0.0).label("avg_party"),
     ).where(QueueTicket.store_id.in_(store_ids))
 
@@ -249,7 +275,7 @@ async def get_business_analytics(
             func.count(QueueTicket.id).label("total"),
             func.count(case((QueueTicket.status == QueueStatus.SEATED, 1))).label("served"),
             func.count(case((QueueTicket.status == QueueStatus.CANCELLED, 1))).label("cancelled"),
-            func.coalesce(func.avg(_wait_minutes_expr()), 0.0).label("avg_wait"),
+            func.coalesce(func.avg(_wait_minutes_expr(is_sqlite)), 0.0).label("avg_wait"),
         )
         .where(QueueTicket.store_id.in_(store_ids))
         .group_by(QueueTicket.store_id)
@@ -315,13 +341,14 @@ async def get_store_analytics(
     await verify_store_access(db, user, store_id, Permission.ANALYTICS_STORE)
     start_dt, end_dt = _date_bounds(start_date, end_date)
 
+    is_sqlite = _is_sqlite(db)
     stmt = select(
         func.count(QueueTicket.id).label("total"),
         func.count(case((QueueTicket.status == QueueStatus.SEATED, 1))).label("served"),
         func.count(case((QueueTicket.status == QueueStatus.CANCELLED, 1))).label("cancelled"),
         func.count(case((QueueTicket.status == QueueStatus.SKIPPED, 1))).label("skipped"),
         func.count(case((QueueTicket.status == QueueStatus.EXPIRED, 1))).label("expired"),
-        func.coalesce(func.avg(_wait_minutes_expr()), 0.0).label("avg_wait"),
+        func.coalesce(func.avg(_wait_minutes_expr(is_sqlite)), 0.0).label("avg_wait"),
         func.coalesce(func.avg(QueueTicket.party_size), 0.0).label("avg_party"),
     ).where(QueueTicket.store_id == store_id)
     if start_dt is not None:
@@ -399,11 +426,20 @@ async def get_store_queue_realtime_analytics(
         ).all()
     )
 
+    is_sqlite = _is_sqlite(db)
     now = utc_now()
+    if is_sqlite:
+        now_str = now.astimezone(UTC).replace(tzinfo=None).strftime("%Y-%m-%d %H:%M:%S.%f")
+        current_wait_expr = (
+            func.julianday(now_str) - func.julianday(QueueTicket.joined_at)
+        ) * 1440.0
+    else:
+        current_wait_expr = func.extract("epoch", now - QueueTicket.joined_at) / 60.0
+
     avg_current_wait = await db.scalar(
         select(
             func.coalesce(
-                func.avg(func.extract("epoch", now - QueueTicket.joined_at) / 60.0),
+                func.avg(current_wait_expr),
                 0.0,
             )
         ).where(
@@ -437,13 +473,18 @@ async def get_store_peak_hours(
     await verify_store_access(db, user, store_id, Permission.ANALYTICS_STORE)
     start_dt, end_dt = _date_bounds(start_date, end_date)
 
-    hour_expr = func.extract("hour", QueueTicket.joined_at).label("hour_num")
+    is_sqlite = _is_sqlite(db)
+    hour_expr = (
+        func.cast(func.strftime("%H", QueueTicket.joined_at), Integer).label("hour_num")
+        if is_sqlite
+        else func.extract("hour", QueueTicket.joined_at).label("hour_num")
+    )
     stmt = (
         select(
             hour_expr,
             func.count(QueueTicket.id).label("tickets"),
             func.coalesce(func.sum(QueueTicket.party_size), 0).label("guests"),
-            func.coalesce(func.avg(_wait_minutes_expr()), 0.0).label("avg_wait"),
+            func.coalesce(func.avg(_wait_minutes_expr(is_sqlite)), 0.0).label("avg_wait"),
         )
         .where(QueueTicket.store_id == store_id)
         .group_by(hour_expr)

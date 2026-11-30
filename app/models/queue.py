@@ -8,7 +8,6 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Date,
-    DateTime,
     ForeignKey,
     Index,
     Integer,
@@ -20,10 +19,10 @@ from sqlalchemy import (
 from sqlalchemy import (
     Enum as SAEnum,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+from app.db.types import PortableJSON, PortableUUID, UTCDateTime
 from app.models.enums import QueueEventType, QueueStatus
 
 if TYPE_CHECKING:
@@ -42,7 +41,7 @@ class QueueCounter(UUIDPrimaryKeyMixin, Base):
     )
 
     store_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        PortableUUID,
         ForeignKey("stores.id", ondelete="CASCADE"),
         nullable=False,
     )
@@ -50,7 +49,7 @@ class QueueCounter(UUIDPrimaryKeyMixin, Base):
     prefix: Mapped[str] = mapped_column(String(8), nullable=False)
     last_number: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        UTCDateTime,
         nullable=False,
         server_default=func.now(),
         onupdate=func.now(),
@@ -72,7 +71,7 @@ class QueueTicket(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
     store_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        PortableUUID,
         ForeignKey("stores.id", ondelete="CASCADE"),
         nullable=False,
     )
@@ -98,14 +97,14 @@ class QueueTicket(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Boolean, nullable=False, default=False, server_default="false"
     )
     joined_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        UTCDateTime,
         nullable=False,
         server_default=func.now(),
     )
-    notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    seated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    expired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    notified_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    seated_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    expired_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     estimated_wait_minutes: Mapped[int] = mapped_column(
         Integer, nullable=False, default=5, server_default="5"
     )
@@ -138,7 +137,7 @@ class QueueEvent(UUIDPrimaryKeyMixin, Base):
     __table_args__ = (Index("ix_queue_events_ticket_created", "queue_ticket_id", "created_at"),)
 
     queue_ticket_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        PortableUUID,
         ForeignKey("queue_tickets.id", ondelete="CASCADE"),
         nullable=False,
     )
@@ -155,7 +154,7 @@ class QueueEvent(UUIDPrimaryKeyMixin, Base):
         nullable=False,
     )
     performed_by: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
+        PortableUUID,
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )
@@ -163,12 +162,12 @@ class QueueEvent(UUIDPrimaryKeyMixin, Base):
     actor_role: Mapped[str | None] = mapped_column(String(32), nullable=True)
     metadata_json: Mapped[dict[str, Any]] = mapped_column(
         "metadata",
-        JSONB,
+        PortableJSON,
         nullable=False,
         default=dict,
     )
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        UTCDateTime,
         nullable=False,
         server_default=func.now(),
     )

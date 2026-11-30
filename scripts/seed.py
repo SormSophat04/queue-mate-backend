@@ -1,4 +1,3 @@
-
 """Idempotent database seeding script for QueueMate.
 
 Usage:

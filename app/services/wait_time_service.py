@@ -69,10 +69,13 @@ async def calculate_wait_estimate(
 
     # Historical average wait in minutes over past 24 hours (clamped to avoid outliers)
     since = utc_now() - timedelta(hours=24)
+    duration_seconds = (
+        (func.julianday(QueueTicket.seated_at) - func.julianday(QueueTicket.joined_at)) * 86400.0
+        if db.get_bind().dialect.name == "sqlite"
+        else func.extract("epoch", QueueTicket.seated_at - QueueTicket.joined_at)
+    )
     avg_hist_seconds = await db.scalar(
-        select(
-            func.avg(func.extract("epoch", QueueTicket.seated_at - QueueTicket.joined_at))
-        ).where(
+        select(func.avg(duration_seconds)).where(
             QueueTicket.store_id == store_id,
             QueueTicket.status == QueueStatus.SEATED,
             QueueTicket.seated_at.is_not(None),

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import logging
+import sys
 import time
 import uuid
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,13 +18,21 @@ from app.core.config import get_settings
 from app.core.exceptions import build_error_payload, register_exception_handlers
 from app.core.logging import configure_logging, request_id_ctx
 from app.core.rate_limit import rate_limiter
+from app.db.base import Base
 from app.db.seed import seed_database_in_session
-from app.db.session import check_database_health, dispose_engine, get_session_factory
+from app.db.session import (
+    check_database_health,
+    dispose_engine,
+    get_engine,
+    get_session_factory,
+    is_sqlite_url,
+)
 from app.tasks.expiration import expiration_worker
 from app.websocket.manager import ws_manager
 from app.websocket.routes import router as ws_router
 
 logger = logging.getLogger("queuemate.app")
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
 
 class RequestContextAndSecurityHeadersMiddleware(BaseHTTPMiddleware):
@@ -95,21 +106,85 @@ async def lifespan(_app: FastAPI):
         "Starting QueueMate API",
         extra={"context": {"env": settings.APP_ENV, "version": settings.APP_VERSION}},
     )
-    if settings.AUTO_SEED_ON_STARTUP:
+    if is_sqlite_url(settings.DATABASE_URL):
         try:
+            import app.models  # noqa: F401, PLC0415
+
+            engine = get_engine()
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            logger.info("Local SQLite schema initialized")
+
+            sqlite_seed_cfg = settings.model_copy(
+                update={
+                    "INITIAL_SUPER_ADMIN_EMAIL": settings.INITIAL_SUPER_ADMIN_EMAIL
+                    or "admin@queuemate.com",
+                    "INITIAL_SUPER_ADMIN_PASSWORD": settings.INITIAL_SUPER_ADMIN_PASSWORD
+                    or "AdminPass123!",  # noqa: S105
+                }
+            )
             session_factory = get_session_factory()
             async with session_factory() as db:
                 await seed_database_in_session(
                     db,
-                    settings=settings,
-                    with_demo=settings.AUTO_SEED_DEMO_DATA,
-                    force=settings.AUTO_SEED_DEMO_DATA,
+                    settings=sqlite_seed_cfg,
+                    with_demo=True,
+                    force=False,
+                    allow_demo_in_production=True,
                 )
+            logger.info("Local SQLite default data verified")
         except Exception as exc:
-            logger.error(
-                "Startup database seeding failed (ensure Alembic migrations are applied)",
+            logger.exception(
+                "Local SQLite initialization failed",
                 extra={"context": {"error": f"{type(exc).__name__}: {exc}"}},
             )
+    else:
+        if settings.AUTO_MIGRATE_ON_STARTUP:
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    sys.executable,
+                    "-m",
+                    "alembic",
+                    "upgrade",
+                    "head",
+                    cwd=str(BACKEND_ROOT),
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                stdout, stderr = await proc.communicate()
+                if proc.returncode == 0:
+                    logger.info("Startup Alembic migrations applied successfully")
+                else:
+                    logger.error(
+                        "Startup Alembic migration failed",
+                        extra={
+                            "context": {
+                                "returncode": proc.returncode,
+                                "stderr": stderr.decode(errors="replace")[-500:],
+                                "stdout": stdout.decode(errors="replace")[-500:],
+                            }
+                        },
+                    )
+            except Exception as exc:
+                logger.error(
+                    "Startup Alembic migration error",
+                    extra={"context": {"error": f"{type(exc).__name__}: {exc}"}},
+                )
+        if settings.AUTO_SEED_ON_STARTUP:
+            try:
+                session_factory = get_session_factory()
+                async with session_factory() as db:
+                    await seed_database_in_session(
+                        db,
+                        settings=settings,
+                        with_demo=settings.AUTO_SEED_DEMO_DATA,
+                        force=settings.AUTO_SEED_DEMO_DATA,
+                    )
+            except Exception as exc:
+                logger.error(
+                    "Startup database seeding failed (ensure Alembic migrations are applied)",
+                    extra={"context": {"error": f"{type(exc).__name__}: {exc}"}},
+                )
     await ws_manager.start()
     await expiration_worker.start()
     try:
@@ -131,7 +206,7 @@ def create_app() -> FastAPI:
     application = FastAPI(
         title=settings.APP_NAME,
         version=settings.APP_VERSION,
-        description="Multi-tenant SaaS restaurant queue management backend powered by FastAPI & Neon PostgreSQL.",
+        description="Multi-tenant SaaS restaurant queue management backend powered by FastAPI.",
         lifespan=lifespan,
         docs_url=docs_url,
         redoc_url=redoc_url,

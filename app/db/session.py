@@ -3,10 +3,12 @@ from __future__ import annotations
 import contextlib
 import logging
 import ssl
+import tempfile
 from collections.abc import AsyncGenerator
+from pathlib import Path
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -97,6 +99,42 @@ def prepare_asyncpg_url_and_connect_args(raw_database_url: str) -> tuple[URL, di
     return normalized_url, connect_args
 
 
+def is_sqlite_url(raw_database_url: str) -> bool:
+    return make_url(raw_database_url.strip()).drivername.startswith("sqlite")
+
+
+def _ensure_writable_sqlite_path(db_path: Path) -> Path:
+    """Ensure the target SQLite file directory is writable; fall back to /tmp if read-only."""
+    try:
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        probe = db_path.parent / f".queuemate_write_probe_{id(db_path)}"
+        probe.write_text("", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+        return db_path
+    except OSError:
+        fallback = Path(tempfile.gettempdir()) / (db_path.name or "queuemate.db")
+        fallback.parent.mkdir(parents=True, exist_ok=True)
+        logger.warning(
+            "SQLite path is not writable; falling back to temporary directory",
+            extra={"context": {"requested": str(db_path), "fallback": str(fallback)}},
+        )
+        return fallback
+
+
+def prepare_sqlite_url(raw_database_url: str) -> URL:
+    """Normalize a sqlite:// or sqlite+aiosqlite:// URL and ensure its directory is writable."""
+    url = make_url(raw_database_url.strip())
+    if url.drivername in ("sqlite", "sqlite+pysqlite"):
+        url = url.set(drivername="sqlite+aiosqlite")
+    elif url.drivername != "sqlite+aiosqlite":
+        raise ValueError(f"Unsupported SQLite driver '{url.drivername}'.")
+
+    if url.database and url.database != ":memory:":
+        writable_path = _ensure_writable_sqlite_path(Path(url.database))
+        url = url.set(database=str(writable_path))
+    return url
+
+
 def build_async_engine(
     raw_database_url: str,
     *,
@@ -104,6 +142,30 @@ def build_async_engine(
     use_null_pool: bool = False,
 ) -> AsyncEngine:
     cfg = settings or get_settings()
+
+    if is_sqlite_url(raw_database_url):
+        sqlite_url = prepare_sqlite_url(raw_database_url)
+        sqlite_kwargs: dict[str, Any] = {
+            "echo": cfg.DATABASE_ECHO,
+            "connect_args": {"timeout": 30},
+        }
+        if use_null_pool:
+            sqlite_kwargs["poolclass"] = NullPool
+
+        engine = create_async_engine(sqlite_url, **sqlite_kwargs)
+
+        @event.listens_for(engine.sync_engine, "connect")
+        def _configure_sqlite_connection(dbapi_connection: Any, _connection_record: Any) -> None:
+            cursor = dbapi_connection.cursor()
+            try:
+                cursor.execute("PRAGMA foreign_keys=ON")
+                cursor.execute("PRAGMA busy_timeout=30000")
+                cursor.execute("PRAGMA journal_mode=WAL")
+            finally:
+                cursor.close()
+
+        return engine
+
     url, connect_args = prepare_asyncpg_url_and_connect_args(raw_database_url)
 
     kwargs: dict[str, Any] = {

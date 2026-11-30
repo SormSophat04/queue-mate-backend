@@ -5,6 +5,7 @@ from datetime import date
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -102,26 +103,40 @@ async def _next_queue_number(
     queue_date: date,
     prefix: str,
 ) -> str:
-    """Atomically increment per-store/date/prefix counter using PostgreSQL ON CONFLICT DO UPDATE."""
-    stmt = (
-        pg_insert(QueueCounter)
-        .values(
-            id=uuid.uuid4(),
-            store_id=store_id,
-            queue_date=queue_date,
-            prefix=prefix,
-            last_number=1,
-            updated_at=utc_now(),
+    """Atomically increment per-store/date/prefix counter using ON CONFLICT DO UPDATE."""
+    now = utc_now()
+    values = {
+        "id": uuid.uuid4(),
+        "store_id": store_id,
+        "queue_date": queue_date,
+        "prefix": prefix,
+        "last_number": 1,
+        "updated_at": now,
+    }
+    update_set = {
+        "last_number": QueueCounter.last_number + 1,
+        "updated_at": now,
+    }
+    if db.get_bind().dialect.name == "sqlite":
+        stmt = (
+            sqlite_insert(QueueCounter)
+            .values(**values)
+            .on_conflict_do_update(
+                index_elements=["store_id", "queue_date", "prefix"],
+                set_=update_set,
+            )
+            .returning(QueueCounter.last_number)
         )
-        .on_conflict_do_update(
-            index_elements=["store_id", "queue_date", "prefix"],
-            set_={
-                "last_number": QueueCounter.last_number + 1,
-                "updated_at": utc_now(),
-            },
+    else:
+        stmt = (
+            pg_insert(QueueCounter)
+            .values(**values)
+            .on_conflict_do_update(
+                index_elements=["store_id", "queue_date", "prefix"],
+                set_=update_set,
+            )
+            .returning(QueueCounter.last_number)
         )
-        .returning(QueueCounter.last_number)
-    )
     seq = await db.scalar(stmt)
     assert seq is not None
     return f"{prefix}-{int(seq):03d}"

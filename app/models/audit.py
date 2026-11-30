@@ -4,11 +4,11 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, func
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, UUIDPrimaryKeyMixin
+from app.db.types import PortableJSON, PortableUUID, UTCDateTime
 
 
 class AuditLog(UUIDPrimaryKeyMixin, Base):
@@ -22,17 +22,17 @@ class AuditLog(UUIDPrimaryKeyMixin, Base):
     )
 
     business_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
+        PortableUUID,
         ForeignKey("businesses.id", ondelete="SET NULL"),
         nullable=True,
     )
     store_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
+        PortableUUID,
         ForeignKey("stores.id", ondelete="SET NULL"),
         nullable=True,
     )
     user_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
+        PortableUUID,
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )
@@ -41,14 +41,14 @@ class AuditLog(UUIDPrimaryKeyMixin, Base):
     resource_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     metadata_json: Mapped[dict[str, Any]] = mapped_column(
         "metadata",
-        JSONB,
+        PortableJSON,
         nullable=False,
         default=dict,
     )
     ip_address: Mapped[str | None] = mapped_column(String(64), nullable=True)
     user_agent: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        UTCDateTime,
         nullable=False,
         server_default=func.now(),
     )
@@ -88,7 +88,7 @@ class PlatformSettings(UUIDPrimaryKeyMixin, Base):
         Integer, nullable=False, default=90, server_default="90"
     )
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        UTCDateTime,
         nullable=False,
         server_default=func.now(),
         onupdate=func.now(),

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import subprocess
 import sys
+import tempfile
 from collections.abc import AsyncGenerator
 from pathlib import Path
 
@@ -12,10 +14,12 @@ import pytest_asyncio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+_DEFAULT_SQLITE_TEST_DB = Path(tempfile.gettempdir()) / "queuemate_pytest.db"
+
 # Ensure test settings are configured before importing app modules
 TEST_DB_URL = os.environ.get(
     "TEST_DATABASE_URL",
-    "postgresql://postgres@127.0.0.1:55432/queuemate_test",
+    f"sqlite+aiosqlite:///{_DEFAULT_SQLITE_TEST_DB.as_posix()}",
 )
 os.environ["APP_ENV"] = "test"
 os.environ["DEBUG"] = "false"
@@ -32,7 +36,13 @@ os.environ["VAPID_SUBJECT"] = "mailto:test@queuemate.app"
 from app.core.config import get_settings  # noqa: E402
 from app.core.rate_limit import rate_limiter  # noqa: E402
 from app.core.security import hash_password  # noqa: E402
-from app.db.session import dispose_engine, get_engine, get_session_factory  # noqa: E402
+from app.db.base import Base  # noqa: E402
+from app.db.session import (  # noqa: E402
+    dispose_engine,
+    get_engine,
+    get_session_factory,
+    is_sqlite_url,
+)
 from app.main import app  # noqa: E402
 from app.models.user import User  # noqa: E402
 
@@ -67,7 +77,20 @@ _TABLES_TO_TRUNCATE = [
 
 @pytest.fixture(scope="session", autouse=True)
 def apply_migrations() -> None:
-    """Apply Alembic migrations to the isolated test PostgreSQL database once per test session."""
+    """Prepare the isolated test database schema once per test session."""
+    if is_sqlite_url(TEST_DB_URL):
+        import app.models  # noqa: F401, PLC0415
+
+        async def _create_sqlite_schema() -> None:
+            engine = get_engine()
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.drop_all)
+                await conn.run_sync(Base.metadata.create_all)
+            await dispose_engine()
+
+        asyncio.run(_create_sqlite_schema())
+        return
+
     env = os.environ.copy()
     env["DATABASE_URL"] = TEST_DB_URL
     env["DATABASE_URL_DIRECT"] = TEST_DB_URL
@@ -91,9 +114,13 @@ async def clean_database() -> AsyncGenerator[None, None]:
     await rate_limiter.reset()
     engine = get_engine()
     async with engine.begin() as conn:
-        await conn.execute(
-            text(f"TRUNCATE TABLE {', '.join(_TABLES_TO_TRUNCATE)} RESTART IDENTITY CASCADE")
-        )
+        if is_sqlite_url(TEST_DB_URL):
+            for table_name in _TABLES_TO_TRUNCATE:
+                await conn.execute(text(f"DELETE FROM {table_name}"))  # noqa: S608
+        else:
+            await conn.execute(
+                text(f"TRUNCATE TABLE {', '.join(_TABLES_TO_TRUNCATE)} RESTART IDENTITY CASCADE")
+            )
     yield
     await rate_limiter.reset()
 

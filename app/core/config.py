@@ -35,8 +35,8 @@ class Settings(BaseSettings):
     ENABLE_DOCS_IN_PRODUCTION: bool = False
     MAX_REQUEST_BODY_BYTES: int = 1_048_576  # 1 MiB
 
-    # Database (Neon PostgreSQL)
-    DATABASE_URL: str = "postgresql://postgres:postgres@localhost:5432/queuemate"
+    # Database (local SQLite by default; set PostgreSQL URL for external DB)
+    DATABASE_URL: str = "sqlite+aiosqlite:///./queuemate.db"
     DATABASE_URL_DIRECT: str | None = None
     DATABASE_POOL_SIZE: int = Field(default=5, ge=1, le=50)
     DATABASE_MAX_OVERFLOW: int = Field(default=10, ge=0, le=100)
@@ -65,9 +65,10 @@ class Settings(BaseSettings):
     VAPID_PRIVATE_KEY: str | None = None
     VAPID_SUBJECT: str = "mailto:support@queuemate.app"
 
-    # Initial Super Admin & Startup Seeding
+    # Initial Super Admin & Startup Bootstrap
     INITIAL_SUPER_ADMIN_EMAIL: str | None = None
     INITIAL_SUPER_ADMIN_PASSWORD: str | None = None
+    AUTO_MIGRATE_ON_STARTUP: bool = False
     AUTO_SEED_ON_STARTUP: bool = False
     AUTO_SEED_DEMO_DATA: bool = False
 
@@ -116,6 +117,13 @@ class Settings(BaseSettings):
         if isinstance(value, str) and not value.strip():
             return None
         return value
+
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def default_sqlite_when_empty(cls, value: str | None) -> str:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return "sqlite+aiosqlite:///./queuemate.db"
+        return value.strip()
 
     @field_validator("FRONTEND_URL")
     @classmethod

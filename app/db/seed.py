@@ -107,11 +107,12 @@ async def seed_database_in_session(
     settings: Settings | None = None,
     with_demo: bool = False,
     force: bool = False,
+    allow_demo_in_production: bool = False,
 ) -> None:
     """Idempotently seed platform settings, plans, optional Super Admin, and optional demo tenant."""
     cfg = settings or get_settings()
 
-    if with_demo and cfg.is_production and not force:
+    if with_demo and cfg.is_production and not (force or allow_demo_in_production):
         raise RuntimeError(
             "Refusing to seed demo accounts with known passwords in production. "
             "Pass --force or set AUTO_SEED_DEMO_DATA=true to override explicitly."

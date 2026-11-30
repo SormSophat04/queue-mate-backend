@@ -5,7 +5,9 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import (
-    DateTime,
+    Enum as SAEnum,
+)
+from sqlalchemy import (
     ForeignKey,
     Index,
     String,
@@ -13,14 +15,11 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
-from sqlalchemy import (
-    Enum as SAEnum,
-)
-from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.permissions import BusinessRole
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+from app.db.types import PortableJSON, PortableUUID, UTCDateTime
 from app.models.enums import BusinessStatus, MembershipStatus
 
 if TYPE_CHECKING:
@@ -61,7 +60,7 @@ class Business(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     notification_prefs: Mapped[dict[str, Any]] = mapped_column(
-        JSONB,
+        PortableJSON,
         nullable=False,
         default=_default_notification_prefs,
     )
@@ -95,12 +94,12 @@ class BusinessMember(UUIDPrimaryKeyMixin, Base):
     )
 
     business_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        PortableUUID,
         ForeignKey("businesses.id", ondelete="CASCADE"),
         nullable=False,
     )
     user_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        PortableUUID,
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
     )
@@ -115,7 +114,7 @@ class BusinessMember(UUIDPrimaryKeyMixin, Base):
         server_default=MembershipStatus.ACTIVE.value,
     )
     joined_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        UTCDateTime,
         nullable=False,
         server_default=func.now(),
     )

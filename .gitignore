@@ -20,6 +20,13 @@ coverage.xml
 # FastAPI Cloud local metadata
 .fastapicloud/
 
+# Local SQLite database files
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
 # IDE
 .vscode/
 .idea/

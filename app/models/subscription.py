@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
-    DateTime,
     ForeignKey,
     Index,
     Integer,
@@ -20,10 +19,10 @@ from sqlalchemy import (
 from sqlalchemy import (
     Enum as SAEnum,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+from app.db.types import PortableJSON, PortableUUID, UTCDateTime
 from app.models.enums import BillingInterval, SubscriptionStatus, SubscriptionTier
 
 if TYPE_CHECKING:
@@ -61,7 +60,7 @@ class SubscriptionPlan(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     maximum_employees: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
     maximum_monthly_tickets: Mapped[int] = mapped_column(Integer, nullable=False, default=500)
     features: Mapped[list[Any] | dict[str, Any]] = mapped_column(
-        JSONB, nullable=False, default=list
+        PortableJSON, nullable=False, default=list
     )
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="true"
@@ -78,12 +77,12 @@ class BusinessSubscription(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (Index("ix_business_subscriptions_business_status", "business_id", "status"),)
 
     business_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        PortableUUID,
         ForeignKey("businesses.id", ondelete="CASCADE"),
         nullable=False,
     )
     subscription_plan_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        PortableUUID,
         ForeignKey("subscription_plans.id", ondelete="RESTRICT"),
         nullable=False,
     )
@@ -100,11 +99,11 @@ class BusinessSubscription(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         server_default=BillingInterval.MONTHLY.value,
     )
     starts_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
+        UTCDateTime,
         nullable=False,
         server_default=func.now(),
     )
-    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
     business: Mapped[Business] = relationship(back_populates="subscriptions")
     plan: Mapped[SubscriptionPlan] = relationship(back_populates="business_subscriptions")
