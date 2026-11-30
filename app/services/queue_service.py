@@ -662,6 +662,8 @@ async def notify_ticket(
             "store_name": access.store.name,
             "table_number": reserved_table.table_number if reserved_table else None,
             "message": ready_msg,
+            "notified_at": now.isoformat(),
+            "tag": f"queuemate-ready-{ticket.queue_number}",
         },
     )
     await _broadcast_waiting_positions(db, ticket.store_id)
@@ -676,6 +678,8 @@ async def notify_ticket(
                 "body": notification.body,
                 "queue_number": ticket.queue_number,
                 "store_name": access.store.name,
+                "notified_at": now.isoformat(),
+                "tag": f"queuemate-ready-{ticket.queue_number}",
                 "url": f"{app_cfg.FRONTEND_URL}/queue",
             },
         )
@@ -758,6 +762,8 @@ async def recall_ticket(
             "store_name": access.store.name,
             "attempt": ticket.notification_attempts,
             "message": notification.body,
+            "notified_at": now.isoformat(),
+            "tag": f"queuemate-ready-{ticket.queue_number}",
         },
     )
 
@@ -770,6 +776,8 @@ async def recall_ticket(
             "body": notification.body,
             "queue_number": ticket.queue_number,
             "store_name": access.store.name,
+            "notified_at": now.isoformat(),
+            "tag": f"queuemate-ready-{ticket.queue_number}",
             "url": f"{app_cfg.FRONTEND_URL}/queue",
         },
     )
@@ -1224,7 +1232,9 @@ async def get_public_ticket_status(db: AsyncSession, raw_token: str) -> PublicTi
         welcome_message=settings_row.welcome_message if settings_row else "Welcome!",
         ready_message=settings_row.ready_message if settings_row else "Your table is ready!",
         push_subscribed=push_link is not None,
-        sound_enabled=push_link.sound_enabled if push_link else False,
+        sound_enabled=push_link.sound_enabled
+        if push_link
+        else (settings_row.sound_enabled if settings_row else True),
         vapid_public_key=app_cfg.VAPID_PUBLIC_KEY,
         joined_at=ticket.joined_at,
         notified_at=ticket.notified_at,

@@ -193,4 +193,5 @@ async def register_owner_with_business(
         },
     )
     assert resp.status_code == 201, resp.text
+    # pyrefly: ignore[no-any-return-explicit]
     return resp.json()["data"]

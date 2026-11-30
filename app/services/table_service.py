@@ -6,13 +6,25 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.exceptions import BadRequestError, ConflictError, NotFoundError
 from app.core.permissions import Permission
 from app.db.dependencies import RequestContext, verify_store_access
-from app.models.enums import QueueEventType, QueueStatus, TableAssignmentStatus, TableStatus
+from app.models.enums import (
+    NotificationChannel,
+    NotificationDeliveryStatus,
+    NotificationType,
+    QueueEventType,
+    QueueStatus,
+    TableAssignmentStatus,
+    TableStatus,
+)
+from app.models.notification import Notification
 from app.models.queue import QueueEvent, QueueTicket
+from app.models.store import StoreSettings
 from app.models.table import RestaurantTable, TableAssignment
 from app.models.user import User
+from app.notifications.webpush import schedule_push_delivery
 from app.schemas.table import (
     ActiveAssignmentSummary,
     TableAssignRequest,
@@ -341,6 +353,9 @@ async def assign_table(
 
     now = utc_now()
     prev_status = ticket.status
+    reserve_notification: Notification | None = None
+    reserve_ready_msg: str | None = None
+    reserve_settings: StoreSettings | None = None
 
     if payload.mode == "SEAT":
         table.status = TableStatus.OCCUPIED
@@ -355,8 +370,29 @@ async def assign_table(
         ticket.status = QueueStatus.NOTIFIED
         ticket.notified_at = now
         ticket.notification_attempts += 1
+        ticket.customer_acknowledged = False
         ticket.estimated_wait_minutes = 0
         event_type = QueueEventType.TABLE_ASSIGNED
+
+        reserve_settings = await db.scalar(
+            select(StoreSettings).where(StoreSettings.store_id == table.store_id)
+        )
+        reserve_ready_msg = (
+            reserve_settings.ready_message
+            if reserve_settings
+            else f"Table {table.table_number} is ready—please check in with the host desk."
+        )
+        reserve_notification = Notification(
+            store_id=table.store_id,
+            queue_ticket_id=ticket.id,
+            notification_type=NotificationType.TABLE_READY,
+            channel=NotificationChannel.WEB_PUSH,
+            title=f"Table Ready — {ticket.queue_number} at {access.store.name}",
+            body=reserve_ready_msg,
+            delivery_status=NotificationDeliveryStatus.PENDING,
+        )
+        db.add(reserve_notification)
+        await db.flush()
 
     if existing_table_assignment is None:
         db.add(
@@ -416,15 +452,48 @@ async def assign_table(
     await ws_manager.publish_store_event(
         str(table.store_id), "table.assigned", hydrated.model_dump(mode="json")
     )
-    await ws_manager.publish_customer_event(
-        ticket.tracking_token_hash,
-        "queue.status_changed",
-        {
-            "queue_number": ticket.queue_number,
-            "status": ticket.status.value,
-            "table_number": table.table_number,
-        },
-    )
+    if payload.mode == "RESERVE":
+        await ws_manager.publish_customer_event(
+            ticket.tracking_token_hash,
+            "queue.table_ready",
+            {
+                "queue_number": ticket.queue_number,
+                "status": ticket.status.value,
+                "store_name": access.store.name,
+                "table_number": table.table_number,
+                "message": reserve_ready_msg,
+                "notified_at": now.isoformat(),
+                "tag": f"queuemate-ready-{ticket.queue_number}",
+            },
+        )
+        if reserve_notification is not None and (
+            reserve_settings is None or reserve_settings.notification_enabled
+        ):
+            app_cfg = get_settings()
+            schedule_push_delivery(
+                reserve_notification.id,
+                {
+                    "type": NotificationType.TABLE_READY.value,
+                    "title": reserve_notification.title,
+                    "body": reserve_notification.body,
+                    "queue_number": ticket.queue_number,
+                    "store_name": access.store.name,
+                    "table_number": table.table_number,
+                    "notified_at": now.isoformat(),
+                    "tag": f"queuemate-ready-{ticket.queue_number}",
+                    "url": f"{app_cfg.FRONTEND_URL}/queue",
+                },
+            )
+    else:
+        await ws_manager.publish_customer_event(
+            ticket.tracking_token_hash,
+            "queue.status_changed",
+            {
+                "queue_number": ticket.queue_number,
+                "status": ticket.status.value,
+                "table_number": table.table_number,
+            },
+        )
     return hydrated
 
 

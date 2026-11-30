@@ -309,3 +309,85 @@ async def test_websocket_auth_rejection_and_live_delivery():
     await asyncio.to_thread(_run_ws_checks)
     # TestClient lifespan already disposes engine on exit; ensure clean state for subsequent tests
     await dispose_engine()
+
+
+@pytest.mark.asyncio
+async def test_reserve_table_emits_table_ready_push_and_allows_post_ready_push_registration(
+    client, db_session
+):
+    """Reserve & Notify must emit queue.table_ready + push notification, and NOTIFIED tickets can still enable push."""
+    owner = await register_owner_with_business(
+        client, email="reserve-alert@cafe.com", business_name="Reserve Alert Cafe"
+    )
+    token = owner["tokens"]["access_token"]
+    store_id = owner["onboarding"]["store_id"]
+
+    qr_resp = await client.get(f"/api/v1/stores/{store_id}/qr-code", headers=auth_headers(token))
+    qr_token = qr_resp.json()["data"]["public_url"].rsplit("/", 1)[-1]
+
+    table_resp = await client.post(
+        f"/api/v1/stores/{store_id}/tables",
+        headers=auth_headers(token),
+        json={"table_number": "T-12", "capacity": 4, "zone": "Patio", "status": "AVAILABLE"},
+    )
+    assert table_resp.status_code == 201
+    table_id = table_resp.json()["data"]["id"]
+
+    join = await client.post(
+        "/api/v1/queues/join",
+        json={"qr_token": qr_token, "customer_phone": "415-555-0899", "party_size": 2},
+    )
+    assert join.status_code == 201
+    ticket_id = join.json()["data"]["ticket"]["id"]
+    tracking_token = join.json()["data"]["tracking_token"]
+
+    # Before subscribing, default sound_enabled follows store settings (True)
+    initial_status = await client.get(f"/api/v1/public/queue/{tracking_token}")
+    assert initial_status.status_code == 200
+    assert initial_status.json()["data"]["sound_enabled"] is True
+
+    # Staff reserves table via Tables -> Reserve & Notify
+    with (
+        patch("app.services.table_service.schedule_push_delivery") as mock_push,
+        patch(
+            "app.services.table_service.ws_manager.publish_customer_event"
+        ) as mock_ws_customer,
+    ):
+        reserve = await client.post(
+            f"/api/v1/tables/{table_id}/assign",
+            headers=auth_headers(token),
+            json={"queue_ticket_id": ticket_id, "mode": "RESERVE"},
+        )
+    assert reserve.status_code == 200
+    assert mock_push.called
+    assert mock_ws_customer.called
+    ws_event_name = mock_ws_customer.call_args.args[1]
+    ws_payload = mock_ws_customer.call_args.args[2]
+    assert ws_event_name == "queue.table_ready"
+    assert ws_payload["status"] == "NOTIFIED"
+    assert ws_payload["table_number"] == "T-12"
+    assert "notified_at" in ws_payload
+    assert ws_payload["tag"].startswith("queuemate-ready-")
+
+    # Notification log entry was created for Reserve & Notify
+    pushed_ntf_id = mock_push.call_args.args[0]
+    ntf = await db_session.get(Notification, pushed_ntf_id)
+    assert ntf is not None
+    assert str(ntf.queue_ticket_id) == ticket_id
+    assert ntf.notification_type.value == "TABLE_READY"
+
+    # Customer can still register push subscription AFTER table is already NOTIFIED
+    sub_resp = await client.post(
+        f"/api/v1/public/queue/{tracking_token}/push-subscription",
+        json={
+            "endpoint": "https://fcm.googleapis.com/fcm/send/post-ready-sub",
+            "keys": {
+                "p256dh": "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFg",
+                "auth": "tBHItJI5svbpez7KI4CCXg",
+            },
+            "sound_enabled": True,
+        },
+    )
+    assert sub_resp.status_code == 200
+    assert sub_resp.json()["data"]["subscribed"] is True
+    assert sub_resp.json()["data"]["sound_enabled"] is True
