@@ -15,7 +15,8 @@ from app.core.config import get_settings
 from app.core.exceptions import build_error_payload, register_exception_handlers
 from app.core.logging import configure_logging, request_id_ctx
 from app.core.rate_limit import rate_limiter
-from app.db.session import check_database_health, dispose_engine
+from app.db.seed import seed_database_in_session
+from app.db.session import check_database_health, dispose_engine, get_session_factory
 from app.tasks.expiration import expiration_worker
 from app.websocket.manager import ws_manager
 from app.websocket.routes import router as ws_router
@@ -81,6 +82,21 @@ async def lifespan(_app: FastAPI):
         "Starting QueueMate API",
         extra={"context": {"env": settings.APP_ENV, "version": settings.APP_VERSION}},
     )
+    if settings.AUTO_SEED_ON_STARTUP:
+        try:
+            session_factory = get_session_factory()
+            async with session_factory() as db:
+                await seed_database_in_session(
+                    db,
+                    settings=settings,
+                    with_demo=settings.AUTO_SEED_DEMO_DATA,
+                    force=settings.AUTO_SEED_DEMO_DATA,
+                )
+        except Exception as exc:
+            logger.error(
+                "Startup database seeding failed (ensure Alembic migrations are applied)",
+                extra={"context": {"error": f"{type(exc).__name__}: {exc}"}},
+            )
     await ws_manager.start()
     await expiration_worker.start()
     try:

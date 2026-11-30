@@ -65,9 +65,11 @@ class Settings(BaseSettings):
     VAPID_PRIVATE_KEY: str | None = None
     VAPID_SUBJECT: str = "mailto:support@queuemate.app"
 
-    # Initial Super Admin Seeding
+    # Initial Super Admin & Startup Seeding
     INITIAL_SUPER_ADMIN_EMAIL: str | None = None
     INITIAL_SUPER_ADMIN_PASSWORD: str | None = None
+    AUTO_SEED_ON_STARTUP: bool = False
+    AUTO_SEED_DEMO_DATA: bool = False
 
     # Rate Limiting
     RATE_LIMIT_ENABLED: bool = True
