@@ -50,6 +50,19 @@ class RequestContextAndSecurityHeadersMiddleware(BaseHTTPMiddleware):
         started = time.perf_counter()
         try:
             response: Response = await call_next(request)
+        except Exception as exc:
+            logger.exception(
+                "Unhandled application error",
+                extra={"context": {"error_type": type(exc).__name__}},
+            )
+            response = JSONResponse(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                content=build_error_payload(
+                    "An unexpected internal error occurred.",
+                    "INTERNAL_SERVER_ERROR",
+                    {},
+                ),
+            )
         finally:
             duration_ms = round((time.perf_counter() - started) * 1000.0, 2)
             logger.info(

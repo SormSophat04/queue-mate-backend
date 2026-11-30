@@ -88,8 +88,8 @@ def prepare_asyncpg_url_and_connect_args(raw_database_url: str) -> tuple[URL, di
     if "application_name" in query:
         connect_args["server_settings"] = {"application_name": str(query["application_name"])}
 
-    # Neon PgBouncer transaction pooler requires disabling asyncpg statement cache
-    if url.host and "-pooler." in url.host:
+    # PgBouncer transaction poolers (Neon -pooler., Supabase .pooler. / port 6543) require disabling statement cache
+    if url.host and ("-pooler." in url.host or ".pooler." in url.host or url.port == 6543):
         connect_args["statement_cache_size"] = 0
 
     cleaned_query = {k: v for k, v in query.items() if k not in _LIBPQ_ONLY_PARAMS}
