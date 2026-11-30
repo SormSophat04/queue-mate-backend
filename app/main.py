@@ -109,17 +109,19 @@ def create_app() -> FastAPI:
         openapi_url=openapi_url,
     )
 
-    if settings.CORS_ORIGINS:
+    application.add_middleware(RequestContextAndSecurityHeadersMiddleware)
+
+    if settings.CORS_ORIGINS or settings.CORS_ORIGIN_REGEX:
         allow_credentials = "*" not in settings.CORS_ORIGINS
         application.add_middleware(
             CORSMiddleware,
             allow_origins=settings.CORS_ORIGINS,
+            allow_origin_regex=settings.CORS_ORIGIN_REGEX,
             allow_credentials=allow_credentials,
             allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
             allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
         )
 
-    application.add_middleware(RequestContextAndSecurityHeadersMiddleware)
     register_exception_handlers(application)
 
     application.include_router(api_router, prefix=settings.API_V1_PREFIX)

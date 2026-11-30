@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     CORS_ORIGINS: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
     )
+    CORS_ORIGIN_REGEX: str | None = None
 
     # Redis (optional; single-instance in-memory fallback when unset)
     REDIS_URL: str | None = None
@@ -101,6 +102,7 @@ class Settings(BaseSettings):
         "DATABASE_URL_DIRECT",
         "REDIS_URL",
         "TOKEN_ENCRYPTION_KEY",
+        "CORS_ORIGIN_REGEX",
         "VAPID_PUBLIC_KEY",
         "VAPID_PRIVATE_KEY",
         "INITIAL_SUPER_ADMIN_EMAIL",

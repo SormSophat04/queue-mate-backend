@@ -3,6 +3,7 @@
 Usage:
     uv run python scripts/seed.py
     uv run python scripts/seed.py --with-demo   # Development / staging only
+    uv run python scripts/seed.py --with-demo --force   # Explicit override (e.g. demo env in production DB)
 """
 
 from __future__ import annotations
@@ -101,13 +102,16 @@ DEFAULT_PLANS = [
 ]
 
 
-async def seed_database(*, with_demo: bool = False) -> None:
+async def seed_database(*, with_demo: bool = False, force: bool = False) -> None:
     settings = get_settings()
     configure_logging(settings.LOG_LEVEL)
     session_factory = get_session_factory()
 
-    if with_demo and settings.is_production:
-        raise RuntimeError("Refusing to seed demo accounts with known passwords in production.")
+    if with_demo and settings.is_production and not force:
+        raise RuntimeError(
+            "Refusing to seed demo accounts with known passwords in production. "
+            "Pass --force to override explicitly."
+        )
 
     async with session_factory() as db:
         # 1. Platform Settings singleton
@@ -160,6 +164,9 @@ async def seed_database(*, with_demo: bool = False) -> None:
                     )
                 )
                 logger.info("Seeded initial Super Admin: %s", admin_email)
+            elif force:
+                admin.hashed_password = hash_password(settings.INITIAL_SUPER_ADMIN_PASSWORD)
+                logger.info("Reset initial Super Admin password: %s", admin_email)
             else:
                 logger.info("Initial Super Admin already exists: %s", admin_email)
         else:
@@ -169,14 +176,14 @@ async def seed_database(*, with_demo: bool = False) -> None:
 
         # 4. Optional Development Demo Tenant ("Brew & Bean Group")
         if with_demo:
-            await _seed_demo_tenant(db, plans_by_tier[SubscriptionTier.PRO])
+            await _seed_demo_tenant(db, plans_by_tier[SubscriptionTier.PRO], force=force)
 
         await db.commit()
     await dispose_engine()
     logger.info("Database seeding completed successfully")
 
 
-async def _seed_demo_tenant(db, pro_plan: SubscriptionPlan) -> None:
+async def _seed_demo_tenant(db, pro_plan: SubscriptionPlan, *, force: bool = False) -> None:
     settings = get_settings()
     demo_pw = "DemoPass123!"
 
@@ -192,6 +199,10 @@ async def _seed_demo_tenant(db, pro_plan: SubscriptionPlan) -> None:
         )
         db.add(owner)
         await db.flush()
+    elif force:
+        owner.hashed_password = hash_password(demo_pw)
+        owner.is_active = True
+        owner.is_verified = True
 
     manager = await db.scalar(select(User).where(User.email == "marcus@brewandbean.com"))
     if manager is None:
@@ -205,6 +216,10 @@ async def _seed_demo_tenant(db, pro_plan: SubscriptionPlan) -> None:
         )
         db.add(manager)
         await db.flush()
+    elif force:
+        manager.hashed_password = hash_password(demo_pw)
+        manager.is_active = True
+        manager.is_verified = True
 
     cashier = await db.scalar(select(User).where(User.email == "sofia@brewandbean.com"))
     if cashier is None:
@@ -218,6 +233,10 @@ async def _seed_demo_tenant(db, pro_plan: SubscriptionPlan) -> None:
         )
         db.add(cashier)
         await db.flush()
+    elif force:
+        cashier.hashed_password = hash_password(demo_pw)
+        cashier.is_active = True
+        cashier.is_verified = True
 
     business = await db.scalar(select(Business).where(Business.slug == "brew-and-bean"))
     if business is None:
@@ -353,8 +372,13 @@ def main() -> None:
         action="store_true",
         help="Include demo business, stores, employees, and tables (non-production only)",
     )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Allow known demo passwords in production and reset seeded account passwords",
+    )
     args = parser.parse_args()
-    asyncio.run(seed_database(with_demo=args.with_demo))
+    asyncio.run(seed_database(with_demo=args.with_demo, force=args.force))
 
 
 if __name__ == "__main__":
