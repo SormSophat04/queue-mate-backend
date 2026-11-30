@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+coverage.xml
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# FastAPI Cloud local metadata
+.fastapicloud/
+
+# IDE
+.vscode/
+.idea/
+*.swp
